@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>Hand Gesture 3D Lab</title>
+
+<style>
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    overflow: hidden;
+    background: #050812;
+    color: white;
+    font-family: Arial, sans-serif;
+}
+
+#camera {
+    position: fixed;
+    width: 100vw;
+    height: 100vh;
+    object-fit: cover;
+    transform: scaleX(-1);
+}
+
+#canvas {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+}
+
+#ui {
+    position: fixed;
+    top: 20px;
+    left: 20px;
+    z-index: 10;
+    background: rgba(5, 10, 25, 0.75);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(0, 255, 255, 0.25);
+    border-radius: 18px;
+    padding: 18px;
+    width: 280px;
+}
+
+#ui h1 {
+    margin: 0 0 8px;
+    font-size: 22px;
+}
+
+#status {
+    color: #00ffff;
+    font-size: 14px;
+    margin-bottom: 12px;
+}
+
+button {
+    width: 100%;
+    padding: 12px;
+    border: none;
+    border-radius: 12px;
+    background: #00d9ff;
+    color: #001018;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+#instructions {
+    margin-top: 12px;
+    font-size: 13px;
+    line-height: 1.6;
+    color: #b8c8d9;
+}
+
+#startScreen {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(circle, #111d3d, #03050b);
+}
+
+.startBox {
+    width: min(90%, 500px);
+    text-align: center;
+    padding: 35px;
+    border-radius: 25px;
+    background: rgba(10, 18, 40, 0.85);
+    border: 1px solid rgba(0,255,255,0.25);
+}
+
+.startBox h1 {
+    font-size: 38px;
+    margin-bottom: 10px;
+}
+
+.startBox p {
+    color: #b8c8d9;
+}
+</style>
+</head>
+
+<body>
+
+<div id="startScreen">
+    <div class="startBox">
+        <h1>✋ Hand Gesture 3D</h1>
+
+        <p>
+            Control neon lines and a 3D cube
+            using your hand.
+        </p>
+
+        <button onclick="startCamera()">
+            🚀 Start Camera
+        </button>
+    </div>
+</div>
+
+<video id="camera" autoplay playsinline></video>
+
+<canvas id="canvas"></canvas>
+
+<div id="ui">
+
+    <h1>🖐️ Gesture Lab</h1>
+
+    <div id="status">
+        Camera waiting...
+    </div>
+
+    <button onclick="clearDrawing()">
+        🗑️ Clear Lines
+    </button>
+
+    <div id="instructions">
+
+        ☝️ Index finger → Draw neon line<br>
+
+        🤏 Pinch → Control cube<br>
+
+        ✌️ Two fingers → Cube mode<br>
+
+        ✊ Fist → Hide cube<br>
+
+        🖐️ Open hand → Show cube
+
+    </div>
+
+</div>
+
+<!-- MediaPipe -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js"></script>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+
+<script>
+
+const video = document.getElementById("camera");
+
+const canvas = document.getElementById("canvas");
+
+const ctx = canvas.getContext("2d");
+
+const statusText = document.getElementById("status");
+
+let drawing = [];
+
+let previousPoint = null;
+
+let cubeVisible = true;
+
+let cubeX = window.innerWidth / 2;
+
+let cubeY = window.innerHeight / 2;
+
+let cubeSize = 120;
+
+let cubeRotation = 0;
+
+
+// ------------------------------------------------
+// CANVAS
+// ------------------------------------------------
+
+function resizeCanvas() {
+
+    canvas.width = window.innerWidth;
+
+    canvas.height = window.innerHeight;
+
+}
+
+resizeCanvas();
+
+window.addEventListener("resize", resizeCanvas);
+
+
+// ------------------------------------------------
+// CLEAR
+// ------------------------------------------------
+
+function clearDrawing() {
+
+    drawing = [];
+
+    previousPoint = null;
+
+}
+
+
+// ------------------------------------------------
+// DISTANCE
+// ------------------------------------------------
+
+function distance(a, b) {
+
+    const dx = a.x - b.x;
+
+    const dy = a.y - b.y;
+
+    return Math.sqrt(dx * dx + dy * dy);
+
+}
+
+
+// ------------------------------------------------
+// GESTURE PROCESSING
+// ------------------------------------------------
+
+function onResults(results) {
+
+    ctx.clearRect(
+        0,
+        0,
+        canvas.width,
+        canvas.height
+    );
+
+    if (
+        !results.multiHandLandmarks ||
+        results.multiHandLandmarks.length === 0
+    ) {
+
+        statusText.innerText =
+            "✋ Show your hand";
+
+        previousPoint = null;
+
+        drawCube();
+
+        return;
+    }
+
+
+    const hand =
+        results.multiHandLandmarks[0];
+
+
+    const index =
+        hand[8];
+
+    const thumb =
+        hand[4];
+
+    const middle =
+        hand[12];
+
+    const ring =
+        hand[16];
+
+    const pinky =
+        hand[20];
+
+
+    // Convert MediaPipe coordinates
+    // to screen coordinates
+
+    const x =
+        (1 - index.x) *
+        canvas.width;
+
+    const y =
+        index.y *
+        canvas.height;
+
+
+    const thumbX =
+        (1 - thumb.x) *
+        canvas.width;
+
+    const thumbY =
+        thumb.y *
+        canvas.height;
+
+
+    // --------------------------------------------
+    // PINCH DETECTION
+    // --------------------------------------------
+
+    const pinchDistance =
+        distance(index, thumb);
+
+
+    const isPinching =
+        pinchDistance < 0.06;
+
+
+    // --------------------------------------------
+    // FINGER STATES
+    // --------------------------------------------
+
+    const indexUp =
+        index.y < hand[6].y;
+
+    const middleUp =
+        middle.y < hand[10].y;
+
+    const ringUp =
+        ring.y < hand[14].y;
+
+    const pinkyUp =
+        pinky.y < hand[18].y;
+
+
+    // --------------------------------------------
+    // FIST
+    // --------------------------------------------
+
+    const fist =
+        !indexUp &&
+        !middleUp &&
+        !ringUp &&
+        !pinkyUp;
+
+
+    // --------------------------------------------
+    // TWO FINGER MODE
+    // --------------------------------------------
+
+    const twoFinger =
+        indexUp &&
+        middleUp &&
+        !ringUp &&
+        !pinkyUp;
+
+
+    // --------------------------------------------
+    // OPEN HAND
+    // --------------------------------------------
+
+    const openHand =
+        indexUp &&
+        middleUp &&
+        ringUp &&
+        pinkyUp;
+
+
+    // --------------------------------------------
+    // DRAWING
+    // --------------------------------------------
+
+    if (
+        indexUp &&
+        !middleUp &&
+        !isPinching
+    ) {
+
+        statusText.innerText =
+            "☝️ Drawing";
+
+        if (previousPoint) {
+
+            drawing.push({
+                x1: previousPoint.x,
+                y1: previousPoint.y,
+                x2: x,
+                y2: y
+            });
+
+        }
+
+        previousPoint = {
+            x: x,
+            y: y
+        };
+
+    } else {
+
+        previousPoint = null;
+
+    }
+
+
+    // --------------------------------------------
+    // CUBE MODE
+    // --------------------------------------------
+
+    if (twoFinger) {
+
+        cubeVisible = true;
+
+        cubeRotation += 0.04;
+
+        statusText.innerText =
+            "✌️ Cube Mode";
+
+    }
+
+
+    // --------------------------------------------
+    // OPEN HAND
+    // --------------------------------------------
+
+    if (openHand) {
+
+        cubeVisible = true;
+
+        statusText.innerText =
+            "🖐️ Cube Active";
+
+    }
+
+
+    // --------------------------------------------
+    // FIST
+    // --------------------------------------------
+
+    if (fist) {
+
+        cubeVisible = false;
+
+        statusText.innerText =
+            "✊ Cube Hidden";
+
+    }
+
+
+    // --------------------------------------------
+    // PINCH
+    // --------------------------------------------
+
+    if (isPinching) {
+
+        cubeVisible = true;
+
+        cubeX = x;
+
+        cubeY = y;
+
+        statusText.innerText =
+            "🤏 Cube Grabbed";
+
+    }
+
+
+    drawLines();
+
+    drawCube();
+
+}
+
+
+// ------------------------------------------------
+// NEON LINES
+// ------------------------------------------------
+
+function drawLines() {
+
+    for (const line of drawing) {
+
+        ctx.beginPath();
+
+        ctx.moveTo(
+            line.x1,
+            line.y1
+        );
+
+        ctx.lineTo(
+            line.x2,
+            line.y2
+        );
+
+        ctx.lineWidth = 5;
+
+        ctx.shadowBlur = 18;
+
+        ctx.shadowColor = "#00ffff";
+
+        ctx.strokeStyle = "#00ffff";
+
+        ctx.stroke();
+
+        ctx.shadowBlur = 0;
+
+    }
+
+}
+
+
+// ------------------------------------------------
+// 3D CUBE
+// ------------------------------------------------
+
+function drawCube() {
+
+    if (!cubeVisible)
+        return;
+
+
+    const size = cubeSize;
+
+    const x = cubeX;
+
+    const y = cubeY;
+
+
+    const depth = size * 0.45;
+
+
+    const points = [
+
+        {
+            x: x - size / 2,
+            y: y - size / 2
+        },
+
+        {
+            x: x + size / 2,
+            y: y - size / 2
+        },
+
+        {
+            x: x + size / 2,
+            y: y + size / 2
+        },
+
+        {
+            x: x - size / 2,
+            y: y + size / 2
+        },
+
+        {
+            x: x - size / 2 + depth,
+            y: y - size / 2 - depth
+        },
+
+        {
+            x: x + size / 2 + depth,
+            y: y - size / 2 - depth
+        },
+
+        {
+            x: x + size / 2 + depth,
+            y: y + size / 2 - depth
+        },
+
+        {
+            x: x - size / 2 + depth,
+            y: y + size / 2 - depth
+        }
+
+    ];
+
+
+    ctx.lineWidth = 4;
+
+    ctx.strokeStyle = "#00ffff";
+
+    ctx.shadowColor = "#00ffff";
+
+    ctx.shadowBlur = 25;
+
+
+    // Front
+
+    line(points[0], points[1]);
+
+    line(points[1], points[2]);
+
+    line(points[2], points[3]);
+
+    line(points[3], points[0]);
+
+
+    // Back
+
+    line(points[4], points[5]);
+
+    line(points[5], points[6]);
+
+    line(points[6], points[7]);
+
+    line(points[7], points[4]);
+
+
+    // Connecting
+
+    line(points[0], points[4]);
+
+    line(points[1], points[5]);
+
+    line(points[2], points[6]);
+
+    line(points[3], points[7]);
+
+
+    ctx.shadowBlur = 0;
+
+}
+
+
+function line(a, b) {
+
+    ctx.beginPath();
+
+    ctx.moveTo(a.x, a.y);
+
+    ctx.lineTo(b.x, b.y);
+
+    ctx.stroke();
+
+}
+
+
+// ------------------------------------------------
+// MEDIAPIPE
+// ------------------------------------------------
+
+const hands = new Hands({
+
+    locateFile: (file) => {
+
+        return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+
+    }
+
+});
+
+
+hands.setOptions({
+
+    maxNumHands: 1,
+
+    modelComplexity: 1,
+
+    minDetectionConfidence: 0.6,
+
+    minTrackingConfidence: 0.6
+
+});
+
+
+hands.onResults(onResults);
+
+
+// ------------------------------------------------
+// CAMERA START
+// ------------------------------------------------
+
+async function startCamera() {
+
+    try {
+
+        document.getElementById(
+            "startScreen"
+        ).style.display = "none";
+
+
+        const stream =
+            await navigator.mediaDevices.getUserMedia({
+
+                video: {
+                    facingMode: "user"
+                },
+
+                audio: false
+
+            });
+
+
+        video.srcObject = stream;
+
+
+        statusText.innerText =
+            "Camera started... Show your hand";
+
+
+        const camera =
+            new Camera(video, {
+
+                onFrame: async () => {
+
+                    await hands.send({
+                        image: video
+                    });
+
+                },
+
+                width: 1280,
+
+                height: 720
+
+            });
+
+
+        camera.start();
+
+
+    } catch (error) {
+
+        console.error(error);
+
+        statusText.innerText =
+            "❌ Camera permission denied";
+
+        alert(
+            "Camera permission allow karo."
+        );
+
+    }
+
+}
+
+</script>
+
+</body>
+</html>
